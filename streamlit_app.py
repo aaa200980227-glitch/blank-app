@@ -121,6 +121,7 @@ st.markdown("""
 </style>
 <p><span class="pulsing-red-dot"></span> <b style="color:#FF4B4B; vertical-align:middle;">系統即時連線監控中 </b></p>
 """, unsafe_allow_html=True)
+
 @st.fragment(run_every=10)
 def render_earthquake_dashboard():
     df_eq = get_earthquake_data()
@@ -151,7 +152,17 @@ def render_earthquake_dashboard():
                 selection_mode="single-row"
             )
             
-            # 偵測表格點擊事件
+            # ⚡ 完美對齊、防呆拼字並強迫全域重新整理的版本
+            if event and event.get("selection", {}).get("rows"):
+                selected_row_idx = event["selection"]["rows"][0]
+                current_selected_data = df_eq.head(10).iloc[selected_row_idx]
+                
+                # 檢查是否需要更新全域狀態並觸發整頁重整
+                if 'latest_eq' not in st.session_state or st.session_state.latest_eq is None or not st.session_state.latest_eq.equals(current_selected_data):
+                    st.session_state.latest_eq = current_selected_data
+                    st.rerun()  # 💥 破除 fragment 結界，通知外面的大戰情室進行切換
+            
+            # 偵測表格點擊事件 (本地圖專用高亮圈圈與視角切換)
             if event and event.get("selection", {}).get("rows"):
                 selected_row_idx = event["selection"]["rows"][0]
                 selected_eq = df_eq.iloc[selected_row_idx]
@@ -189,35 +200,35 @@ def render_earthquake_dashboard():
             
             # 🗺️ 全台震央即時分佈圖（多層漸層震波擬真效果）
             base_layers = [
-    # 1. 最外圈：震波擴散氣暈（半徑最大，顏色極淡，用來模擬震波範圍）
-        pdk.Layer(
-        'ScatterplotLayer',
-        data=df_eq,
-        get_position='[經度, 緯度]',
-        get_fill_color='[255, 75, 75, 30]', # 透明度只有 30，非常淡
-        get_radius='地震規模 * 4000',        # 範圍拉大
-    ),
-    # 2. 中間圈：能量釋放範圍（半徑中等，透明度適中）
-    pdk.Layer(
-        'ScatterplotLayer',
-        data=df_eq,
-        get_position='[經度, 緯度]',
-        get_fill_color='[255, 75, 75, 90]', # 透明度 90
-        get_radius='地震規模 * 2500',
-    ),
-    # 3. 最內圈：實心震央核心（半徑最小，顏色最深，加白色外框）
-    pdk.Layer(
-        'ScatterplotLayer',
-        data=df_eq,
-        get_position='[經度, 緯度]',
-        get_fill_color='[220, 50, 50, 220]', # 幾乎不透明，深紅色
-        get_radius='地震規模 * 1000',
-        get_line_color='[255, 255, 255, 200]', 
-        get_line_width=200,
-        stroked=True,
-        pickable=True
-    )
-]
+                # 1. 最外圈：震波擴散氣暈
+                pdk.Layer(
+                    'ScatterplotLayer',
+                    data=df_eq,
+                    get_position='[經度, 緯度]',
+                    get_fill_color='[255, 75, 75, 30]', 
+                    get_radius='地震規模 * 4000',        
+                ),
+                # 2. 中間圈：能量釋放範圍
+                pdk.Layer(
+                    'ScatterplotLayer',
+                    data=df_eq,
+                    get_position='[經度, 緯度]',
+                    get_fill_color='[255, 75, 75, 90]', 
+                    get_radius='地震規模 * 2500',
+                ),
+                # 3. 最內圈：實心震央核心
+                pdk.Layer(
+                    'ScatterplotLayer',
+                    data=df_eq,
+                    get_position='[經度, 緯度]',
+                    get_fill_color='[220, 50, 50, 220]', 
+                    get_radius='地震規模 * 1000',
+                    get_line_color='[255, 255, 255, 200]', 
+                    get_line_width=200,
+                    stroked=True,
+                    pickable=True
+                )
+            ]
             
             st.pydeck_chart(pdk.Deck(
                 map_style=None, map_provider="carto",
@@ -230,6 +241,10 @@ def render_earthquake_dashboard():
 
 # --- 主程式 UI ---
 def main():
+    # 💡 在開機第一秒就建立全域變數空間，確保任何狀態讀取都不會 NameError
+    if 'latest_eq' not in st.session_state:
+        st.session_state.latest_eq = None
+
     st.title("🛡️ 台灣災害整合即時監控戰情室")
     
     with st.sidebar:
@@ -243,8 +258,47 @@ def main():
             st.rerun()
 
     tab1, tab2 = st.tabs(["🌋 地震即時監控", "🌀 其他氣象情報"])
-    with tab1: render_earthquake_dashboard()
-    with tab2: st.info("🌀 氣象情報與其他監測功能規劃開發中...")
+    
+    with tab1: 
+        render_earthquake_dashboard()
+        
+    with tab2:
+        st.subheader("🌀 Windy 跨界連動：震央氣象監控")
+        
+        # 1. 檢查是否處於「震央連動狀態」
+        if 'latest_eq' in st.session_state and st.session_state.latest_eq is not None:
+            eq = st.session_state.latest_eq
+            st.success(f"🎯 成功連動震央位置：{eq['震央地點']} (M {eq['地震規模']})")
+            
+            target_lat = eq.get('緯度', eq.get('latitude', 23.7))
+            target_lon = eq.get('經度', eq.get('longitude', 121.0))
+            target_zoom = 10    
+            
+            # 🌐 結束連動按鈕，強制刷新網頁重回一般狀態
+            if st.button("🌐 結束連動，回到全台氣象概覽"):
+                st.session_state.latest_eq = None
+                st.rerun()
+                
+        # 2. 如果沒有連動，則顯示一般下拉選單模式
+        else:
+            st.write("請選擇地區，或回到 [地震即時監控] 分頁點擊歷史紀錄進行連動觀測：")
+            location_presets = {
+                "全台灣": {"lat": 23.7, "lon": 121.0, "zoom": 7},
+                "北部地區 (台北/基隆)": {"lat": 25.0, "lon": 121.5, "zoom": 9},
+                "中部地區 (台中/彰化)": {"lat": 24.2, "lon": 120.6, "zoom": 9},
+                "南部地區 (高雄/台南)": {"lat": 22.7, "lon": 120.3, "zoom": 9},
+                "東部地區 (花蓮/台東)": {"lat": 23.7, "lon": 121.4, "zoom": 9}
+            }
+            selected_loc = st.selectbox("📍 切換觀測地區：", list(location_presets.keys()))
+            target_lat = location_presets[selected_loc]['lat']
+            target_lon = location_presets[selected_loc]['lon']
+            target_zoom = location_presets[selected_loc]['zoom']
+
+        # 3. 生成動態 Windy 網址
+        windy_url = f"https://embed.windy.com/embed2.html?lat={target_lat}&lon={target_lon}&zoom={target_zoom}&level=surface&overlay=wind&menu=&message=true&marker=true&calendar=&pressure=&type=map&location=coordinates&detail=&detailLat={target_lat}&detailLon={target_lon}&metricWind=default&metricTemp=default&radarRange=-1"
+        
+        # 4. 渲染地圖
+        st.components.v1.iframe(windy_url, height=650)
 
 if __name__ == "__main__":
     main()
